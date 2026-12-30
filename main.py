@@ -1,131 +1,118 @@
-```py
-from kivymd.app import MDApp
-from kivy.lang import Builder
-from kivymd.uix.filemanager import MDFileManager
-from engine import FaceSwapEngine
 import os
+from pathlib import Path
 
-KV = '''
+from kivy.lang import Builder
+from kivymd.app import MDApp
+from kivymd.uix.filemanager import MDFileManager
+
+from Engine import FaceSwapEngine
+
+KV = r'''
 MDScreen:
     MDBoxLayout:
-        orientation: 'vertical'
+        orientation: "vertical"
         padding: "20dp"
-        spacing: "20dp"
+        spacing: "16dp"
 
-    MDLabel:
-        text: "Offline FaceSwap AI"
-        halign: "center"
-        font_style: "H4"
-        size_hint_y: None
-        height: "80dp"
+        MDLabel:
+            text: "Offline FaceSwap AI"
+            halign: "center"
+            font_style: "H5"
+            size_hint_y: None
+            height: "64dp"
 
-    MDLabel:
-        id: status_label
-        text: "Status: Waiting for Model..."
-        halign: "center"
-        theme_text_color: "Secondary"
+        MDLabel:
+            id: status_label
+            text: "Status: Select your model and images"
+            halign: "center"
+            adaptive_height: True
 
-    MDBoxLayout:
-        adaptive_height: True
-        spacing: "10dp"
         MDRaisedButton:
-            text: "1. Load Model (.onnx)"
-            on_release: app.open_file_manager('model')
-        MDRaisedButton:
-            text: "2. Select Source Face"
-            on_release: app.open_file_manager('source')
-        MDRaisedButton:
-            text: "3. Select Target (Img/Vid)"
-            on_release: app.open_file_manager('target')
+            text: "1. Select ONNX model"
+            pos_hint: {"center_x": .5}
+            on_release: app.open_file_manager("model")
 
-    MDRaisedButton:
-        text: "START SWAPPING"
-        pos_hint: {"center-x": .5}
-        on_release: app.run_swap()
-        md_bg_color: 0, 0.7, 0.3, 1
+        MDRaisedButton:
+            text: "2. Select source face image"
+            pos_hint: {"center_x": .5}
+            on_release: app.open_file_manager("source")
 
-    MDLabel:
-        text: "Note: Models should be placed in /sdcard/Download/ for easiest access."
-        halign: "center"
-        font_style: "Caption"
-📋 copy
+        MDRaisedButton:
+            text: "3. Select target image or video"
+            pos_hint: {"center_x": .5}
+            on_release: app.open_file_manager("target")
+
+        MDRaisedButton:
+            text: "START SWAPPING"
+            pos_hint: {"center_x": .5}
+            on_release: app.run_swap()
+
+        Widget:
+            size_hint_y: 1
+
+        MDLabel:
+            text: "Processing support depends on an Android-compatible AI runtime."
+            halign: "center"
+            theme_text_color: "Secondary"
+            adaptive_height: True
 '''
+
 
 class FaceSwapApp(MDApp):
     def build(self):
+        self.title = "Offline FaceSwap AI"
         self.engine = FaceSwapEngine()
         self.selected_model = None
         self.selected_source = None
         self.selected_target = None
+        self.current_mode = None
+        self.file_manager = None
         return Builder.load_string(KV)
 
-def open_file_manager(self, mode):
-    self.current_mode = mode
-    self.file_manager = MDFileManager(
-        exit_on_close=True,
-        select_by="single",
-        title=f"Select {mode} file",
-        main_storage_path=os.environ.get('EXTERNAL_STORAGE', '/sdcard/'),
-    )
-    self.file_manager.bind(on_save=self.save_path)
-    self.file_manager.show()
+    def open_file_manager(self, mode):
+        self.current_mode = mode
+        start_path = os.environ.get("EXTERNAL_STORAGE", "/storage/emulated/0")
+        if not os.path.isdir(start_path):
+            start_path = str(Path.home())
+        self.file_manager = MDFileManager(
+            exit_manager=self.close_file_manager,
+            select_path=self.select_path,
+            preview=False,
+        )
+        self.file_manager.show(start_path)
 
-def save_path(self, data):
-    path = data.get('selection_path')
-    if self.current_mode == 'model':
-        self.selected_model = path
-        self.root.ids.status_label.text = f"Model Selected: {os.path.basename(path)}"
-    elif self.current_mode == 'source':
-        self.selected_source = path
-        self.root.ids.status_label.text = f"Source Selected: {os.path.basename(path)}"
-    elif self.current_mode == 'target':
-        self.selected_target = path
-        self.root.ids.status_label.text = f"Target Selected: {os.path.basename(path)}"
-
-def run_swap(self):
-    if not self.selected_model or not self.selected_source or not self.selected_target:
-        self.root.ids.status_label.text = "Error: Please select all files first!"
-        return
-
-    try:
-        self.root.
-def run_swap(self):
-        if not self.selected_model or not self.selected_source or not self.selected_target:
-            self.root.ids.status_label.text = "Error: Please select all files first!"
+    def select_path(self, path):
+        if os.path.isdir(path):
+            self.set_status("Please select a file, not a folder.")
             return
+        if self.current_mode == "model":
+            self.selected_model = path
+        elif self.current_mode == "source":
+            self.selected_source = path
+        elif self.current_mode == "target":
+            self.selected_target = path
+        self.set_status(f"{self.current_mode.title()} selected: {os.path.basename(path)}")
+        self.close_file_manager()
 
-        try:
-            self.root.ids.status_label.text = "Processing... please wait."
-            
-            # Load the model via the engine
-            if not self.engine.load_model(self.selected_model):
-                self.root.ids.status_label.text = "Error: Could not load .onnx model."
-                return
+    def close_file_manager(self, *args):
+        if self.file_manager:
+            self.file_manager.close()
+            self.file_manager = None
 
-            # Handle output path based on file type
-            if self.selected_target.lower().endswith(('.mp4', '.avi', '.mov')):
-                output_path = "swapped_video.mp4"
-                success = self.engine.process_video(self.selected_target, self.selected_source, output_path)
-            else:
-                # It's an image
-                target_img = cv2.imread(self.selected_target)
-                source_img = cv2.imread(self.selected_source)
-                
-                # We need the actual face object from the source
-                source_faces = self.engine.app.get(source_img)
-                if not source_faces:
-                    self.root.ids.status_label.text = "Error: No face found in source image."
-                    return
-                
-                result = self.engine.swap_all_faces(target_img, source_faces[0])
-                cv2.imwrite("swapped_image.jpg", result)
-                success = True
+    def set_status(self, message):
+        if self.root and "status_label" in self.root.ids:
+            self.root.ids.status_label.text = message
 
-            if success:
-                self.root.ids.status_label.text = "Success! File saved to app directory."
-            else:
-                self.root.ids.status_label.text = "Processing failed."
+    def run_swap(self):
+        if not all((self.selected_model, self.selected_source, self.selected_target)):
+            self.set_status("Please select the model, source face, and target file first.")
+            return
+        self.set_status("Checking Android AI runtime...")
+        ok, message = self.engine.process(
+            self.selected_model, self.selected_source, self.selected_target
+        )
+        self.set_status(message if ok else f"Cannot process: {message}")
 
-        except Exception as e:
-            self.root.ids.status_label.text = f"Unexpected Error: {str(e)}"
-        
+
+if __name__ == "__main__":
+    FaceSwapApp().run()
