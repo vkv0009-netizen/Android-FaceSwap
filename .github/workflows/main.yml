@@ -1,0 +1,22 @@
+name: Build Android APK
+on: [push, pull_request]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Build with Buildozer
+        uses: crazy-max/buildozer-action@v1
+        with:
+          buildozer_spec_path: 'buildozer.spec'
+          # This ensures the APK is uploaded as an artifact you can download
+          upload_apk: true
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v3
+        with:
+          name: faceswap-apk
+          path: bin/*.apk
