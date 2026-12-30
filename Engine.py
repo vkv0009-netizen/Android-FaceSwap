@@ -1,62 +1,53 @@
-import cv2
-import numpy as np
-import os
-from insightface.app import FaceAnalysis
-from insightface.model_zoo import get_model
+"""Face-swap engine integration point.
+
+InsightFace and ONNX Runtime are not currently supplied by standard
+python-for-android recipes. This module therefore reports that limitation
+cleanly instead of crashing during application startup.
+"""
+
+from pathlib import Path
+
 
 class FaceSwapEngine:
     def __init__(self):
+        self.app = None
+        self.swapper = None
+        self.initialization_error = None
         try:
-            self.app = FaceAnalysis(name='buffalo_l') 
-            self.app.prepare(ctx_id=0, det_size=(640, 640))
-            self.swapper = None
-        except Exception as e:
-            print(f"Initialization error: {e}")
+            import cv2  # noqa: F401
+            import numpy  # noqa: F401
+            from insightface.app import FaceAnalysis  # noqa: F401
+            from insightface.model_zoo import get_model  # noqa: F401
+        except Exception as exc:
+            self.initialization_error = str(exc)
 
-    def load_model(self, path):
+    def load_model(self, model_path):
+        path = Path(model_path)
+        if not path.is_file():
+            return False, "The selected ONNX model file does not exist."
+        if self.initialization_error:
+            return False, (
+                "AI dependencies are unavailable in this Android build. "
+                "InsightFace and ONNX Runtime need Android-compatible native "
+                f"integration. Details: {self.initialization_error}"
+            )
         try:
-            if os.path.exists(path):
-                self.swapper = get_model(path)
-                return True
-            return False
-        except Exception as e:
-            print(f"Model load error: {e}")
-            return False
+            from insightface.app import FaceAnalysis
+            from insightface.model_zoo import get_model
+            self.app = FaceAnalysis(name="buffalo_l", providers=["CPUExecutionProvider"])
+            self.app.prepare(ctx_id=-1, det_size=(640, 640))
+            self.swapper = get_model(str(path), providers=["CPUExecutionProvider"])
+            return True, "Model loaded."
+        except Exception as exc:
+            return False, f"Model loading failed: {exc}"
 
-    def swap_all_faces(self, target_img, source_face):
-        if self.swapper is None:
-            return target_img
-        
-        target_faces = self.app.get(target_img)
-        result = target_img.copy()
-        for face in target_faces:
-            result = self.swapper.get(result, face, source_face, paste_back=True)
-        return result
-
-    def process_video(self, video_path, source_img_path, output_path):
-        try:
-            cap = cv2.VideoCapture(video_path)
-            width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-            height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-            fps = cap.get(cv2.CAP_PROP_FPS)
-            
-            fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-            out = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
-            
-            source_img = cv2.imread(source_img_path)
-            source_faces = self.app.get(source_img)
-            if not source_faces: return False
-            source_face = source_faces[0]
-
-            while cap.isOpened():
-                ret, frame = cap.read()
-                if not ret: break
-                processed_frame = self.swap_all_faces(frame, source_face)
-                out.write(processed_frame)
-            
-            cap.release()
-            out.release()
-            return True
-        except Exception as e:
-            print(f"Video processing error: {e}")
-            return False
+    def process(self, model_path, source_path, target_path):
+        if not Path(source_path).is_file() or not Path(target_path).is_file():
+            return False, "Source or target file could not be found."
+        loaded, message = self.load_model(model_path)
+        if not loaded:
+            return False, message
+        return False, (
+            "The AI runtime loaded, but image/video processing and Android "
+            "media export still need to be implemented and tested."
+        )
