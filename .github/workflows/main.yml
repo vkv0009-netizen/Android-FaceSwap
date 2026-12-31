@@ -44,6 +44,22 @@ jobs:
         with:
           packages: 'platform-tools'
 
+      - name: Fix Buildozer SDK Manager Path
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager | head -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found"
+            exit 1
+          fi
+
+          mkdir -p "$ANDROID_HOME/tools/bin"
+          ln -sf "$SDKMANAGER" "$ANDROID_HOME/tools/bin/sdkmanager"
+
+          echo "SDK Manager path:"
+          ls -l "$ANDROID_HOME/tools/bin/sdkmanager"
+
       - name: Install Android SDK packages
         run: |
           sdkmanager --install \
@@ -53,14 +69,14 @@ jobs:
 
           yes | sdkmanager --licenses || true
 
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "Installed SDK packages:"
-          sdkmanager --list_installed
+          echo "Installed Build Tools:"
+          ls "$ANDROID_HOME/build-tools"
 
-          test -x "$ANDROID_HOME/build-tools/35.0.0/aidl"
-
-      - name: Configure Buildozer SDK path
+      - name: Configure Android SDK
         run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+
           python - <<'PY'
           import os
           from pathlib import Path
@@ -68,14 +84,14 @@ jobs:
           path = Path("buildozer.spec")
           content = path.read_text()
 
-          if "[app]" not in content:
-              raise SystemExit("ERROR: [app] section missing")
-
           lines = content.splitlines()
           updated = []
           inserted = False
 
           for line in lines:
+              if line.strip().startswith("android.sdk_path"):
+                  continue
+
               updated.append(line)
 
               if line.strip() == "[app]" and not inserted:
@@ -84,10 +100,11 @@ jobs:
                   )
                   inserted = True
 
+          if not inserted:
+              raise SystemExit("Missing [app] section")
+
           path.write_text("\n".join(updated) + "\n")
           PY
-
-          echo "Buildozer SDK path configured."
 
       - name: Install Python dependencies
         run: |
@@ -95,13 +112,16 @@ jobs:
           python -m pip install setuptools wheel
           python -m pip install buildozer cython==0.29.36
 
-      - name: Verify configuration
+      - name: Verify Android SDK
         run: |
           java -version
           python --version
           buildozer --version
-          test -f buildozer.spec
+
+          test -x "$ANDROID_HOME/tools/bin/sdkmanager"
           test -x "$ANDROID_HOME/build-tools/35.0.0/aidl"
+
+          "$ANDROID_HOME/tools/bin/sdkmanager" --version
 
       - name: Build Android APK
         run: |
