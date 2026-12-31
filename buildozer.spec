@@ -10,7 +10,7 @@ source.include_exts = py,kv,png,jpg,jpeg,onnx,txt
 
 version = 1.0.0
 
-requirements = python3==3.12.10,kivy,kivymd==1.2.0
+requirements = python3,kivy,kivymd==1.2.0
 
 orientation = portrait
 fullscreen = 0
@@ -24,6 +24,7 @@ android.ndk_api = 23
 android.build_tools_version = 35.0.0
 
 android.accept_sdk_license = True
+android.skip_update = True
 
 android.permissions = READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE,READ_MEDIA_IMAGES,READ_MEDIA_VIDEO,INTERNET
 
