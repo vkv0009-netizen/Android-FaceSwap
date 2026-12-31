@@ -1,7 +1,7 @@
 
 name: Build Android APK
 
-'on':
+on:
   push:
     branches:
       - main
@@ -40,7 +40,9 @@ jobs:
             zlib1g-dev libltdl-dev
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
 
       - name: Install Android SDK packages
         run: |
@@ -51,13 +53,11 @@ jobs:
 
           yes | sdkmanager --licenses || true
 
-          mkdir -p "$ANDROID_HOME/tools/bin"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "Installed SDK packages:"
+          sdkmanager --list_installed
 
-          ln -sf "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            "$ANDROID_HOME/tools/bin/sdkmanager"
-
-          echo "Installed Build Tools:"
-          ls "$ANDROID_HOME/build-tools"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aidl"
 
       - name: Configure Buildozer SDK path
         run: |
@@ -68,15 +68,26 @@ jobs:
           path = Path("buildozer.spec")
           content = path.read_text()
 
-          if "android.sdk_path" not in content:
-              content = content.replace(
-                  "[app]",
-                  "[app]\nandroid.sdk_path = " + os.environ["ANDROID_HOME"],
-                  1
-              )
+          if "[app]" not in content:
+              raise SystemExit("ERROR: [app] section missing")
 
-          path.write_text(content)
+          lines = content.splitlines()
+          updated = []
+          inserted = False
+
+          for line in lines:
+              updated.append(line)
+
+              if line.strip() == "[app]" and not inserted:
+                  updated.append(
+                      "android.sdk_path = " + os.environ["ANDROID_HOME"]
+                  )
+                  inserted = True
+
+          path.write_text("\n".join(updated) + "\n")
           PY
+
+          echo "Buildozer SDK path configured."
 
       - name: Install Python dependencies
         run: |
