@@ -52,6 +52,21 @@ jobs:
           buildozer --version
           test -f buildozer.spec
 
+      - name: Build Android SDK and install stable Build Tools
+        run: |
+          buildozer android debug || true
+
+          SDK="$HOME/.buildozer/android/platform/android-sdk"
+
+          echo "Installing stable Android SDK packages"
+
+          "$SDK/tools/bin/sdkmanager" --sdk_root="$SDK" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+          "$SDK/tools/bin/sdkmanager" --sdk_root="$SDK" --licenses || true
+
       - name: Build Android APK
         run: |
           buildozer -v android debug
