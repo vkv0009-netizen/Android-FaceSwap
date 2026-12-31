@@ -1,44 +1,66 @@
+
 name: Build Android APK
 
 'on':
-push:
-pull_request:
-workflow_dispatch:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
 
 jobs:
-build:
-runs-on: ubuntu-22.04
-timeout-minutes: 90
+  build:
+    name: Build FaceSwap APK
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
 
-steps:
-  - name: Checkout repository
-    uses: actions/checkout@v4
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-  - name: Setup Python
-    uses: actions/setup-python@v5
-    with:
-      python-version: '3.11'
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
 
-  - name: Setup Java 17
-    uses: actions/setup-java@v4
-    with:
-      distribution: temurin
-      java-version: '17'
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
-  - name: Install dependencies
-    run: |
-      sudo apt-get update
-      sudo apt-get install -y git zip unzip build-essential ccache libffi-dev libssl-dev libltdl-dev autoconf libtool pkg-config zlib1g-dev
-      python -m pip install --upgrade pip
-      python -m pip install buildozer cython
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            git zip unzip \
+            build-essential ccache \
+            autoconf libtool pkg-config \
+            libffi-dev libssl-dev \
+            zlib1g-dev libltdl-dev \
+            openjdk-17-jdk
 
-  - name: Build APK
-    run: buildozer android debug
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install buildozer cython==0.29.36
 
-  - name: Upload APK
-    if: always()
-    uses: actions/upload-artifact@v4
-    with:
-      name: faceswap-apk
-      path: bin/*.apk
-      if-no-files-found: warn
+      - name: Verify build configuration
+        run: |
+          java -version
+          python --version
+          buildozer --version
+          test -f buildozer.spec
+
+      - name: Build Android APK
+        run: |
+          buildozer -v android debug
+
+      - name: Upload APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FaceSwap-Android-APK
+          path: bin/*.apk
+          if-no-files-found: warn
+          retention-days: 7
