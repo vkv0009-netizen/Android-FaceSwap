@@ -18,12 +18,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.12
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Set up Java 17
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -33,42 +33,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            git zip unzip \
-            build-essential ccache \
+            git zip unzip build-essential ccache \
             autoconf automake libtool pkg-config \
-            libffi-dev libssl-dev \
-            zlib1g-dev libltdl-dev \
-            cmake gettext
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: 'platform-tools'
-
-      - name: Fix Buildozer SDK Manager Path
-        run: |
-          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
-            -type f -name sdkmanager | head -n 1)
-
-          if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager not found"
-            exit 1
-          fi
-
-          mkdir -p "$ANDROID_HOME/tools/bin"
-          ln -sf "$SDKMANAGER" \
-            "$ANDROID_HOME/tools/bin/sdkmanager"
-
-      - name: Install Android SDK packages
-        run: |
-          sdkmanager --install \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
-
-          yes | sdkmanager --licenses || true
-
-          test -x "$ANDROID_HOME/build-tools/35.0.0/aidl"
+            libffi-dev libssl-dev zlib1g-dev \
+            libltdl-dev cmake gettext
 
       - name: Install Buildozer
         run: |
@@ -76,22 +44,98 @@ jobs:
           python -m pip install setuptools wheel
           python -m pip install buildozer cython==0.29.34
 
-          python --version
-          buildozer --version
-
-      - name: Verify Python for Android configuration
+      - name: Prepare Buildozer Android SDK
         run: |
-          python --version
-          grep -E '^(requirements|p4a.branch|android.api|android.ndk)' buildozer.spec
+          SDK="$HOME/.buildozer/android/platform/android-sdk"
+
+          mkdir -p "$SDK/cmdline-tools" "$SDK/tools/bin"
+
+          if [ ! -d "$SDK/cmdline-tools/latest" ]; then
+            mkdir -p "$SDK/cmdline-tools/latest"
+
+            curl -L \
+              https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip \
+              -o /tmp/android-tools.zip
+
+            unzip -q /tmp/android-tools.zip -d /tmp/android-tools
+
+            cp -r /tmp/android-tools/cmdline-tools/. \
+              "$SDK/cmdline-tools/latest/"
+          fi
+
+          ln -sf "$SDK/cmdline-tools/latest/bin/sdkmanager" \
+            "$SDK/tools/bin/sdkmanager"
+
+          yes | "$SDK/tools/bin/sdkmanager" --sdk_root="$SDK" --licenses || true
+
+          "$SDK/tools/bin/sdkmanager" --sdk_root="$SDK" --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+          echo "Installed SDK packages:"
+          ls "$SDK/build-tools"
+
+          test -x "$SDK/build-tools/35.0.0/aidl"
+
+      - name: Configure Buildozer SDK
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          path = Path("buildozer.spec")
+          content = path.read_text()
+          lines = content.splitlines()
+
+          settings = {
+              "android.sdk_path": str(
+                  Path.home() / ".buildozer/android/platform/android-sdk"
+              ),
+              "android.skip_update": "True",
+          }
+
+          output = []
+          in_app = False
+          inserted = set()
+
+          for line in lines:
+              if line.strip() == "[app]":
+                  in_app = True
+                  output.append(line)
+                  continue
+
+              if line.startswith("[") and line.endswith("]"):
+                  if in_app:
+                      for key, value in settings.items():
+                          if key not in inserted:
+                              output.append(f"{key} = {value}")
+                              inserted.add(key)
+                  in_app = False
+
+              if in_app and any(
+                  line.strip().startswith(key + " =")
+                  for key in settings
+              ):
+                  continue
+
+              output.append(line)
+
+          if in_app:
+              for key, value in settings.items():
+                  if key not in inserted:
+                      output.append(f"{key} = {value}")
+
+          path.write_text("\n".join(output) + "\n")
+          PY
+
+          grep -E 'android.sdk_path|android.skip_update' buildozer.spec
 
       - name: Clean previous Android build
         run: |
           rm -rf .buildozer/android/platform/python-for-android
           rm -rf .buildozer/android/platform/build-arm64-v8a
 
-      - name: Build Android APK
-        env:
-          PYTHONFORANDROID_PREREQUISITES_INSTALL_INTERACTIVE: '0'
+      - name: Build APK
         run: |
           buildozer -v android debug
 
