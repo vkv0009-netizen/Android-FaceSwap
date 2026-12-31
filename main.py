@@ -1,11 +1,11 @@
-
 import os
+import shutil
 import threading
 from pathlib import Path
 
 from kivy.clock import Clock
 from kivy.lang import Builder
-
+from kivy.storage.jsonstore import JsonStore
 from kivymd.app import MDApp
 from kivymd.uix.filemanager import MDFileManager
 
@@ -39,7 +39,7 @@ MDScreen:
                     spacing: "5dp"
 
                     MDLabel:
-                        text: "Create something\\namazing."
+                        text: "Create something\\\\namazing."
                         font_style: "H4"
                         bold: True
                         adaptive_height: True
@@ -267,164 +267,269 @@ MDScreen:
 
 
 class FaceSwapApp(MDApp):
+    MODEL_EXTENSIONS = [".onnx"]
+    IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp", ".bmp"]
+    TARGET_EXTENSIONS = [
+        ".jpg", ".jpeg", ".png", ".webp", ".bmp",
+        ".mp4", ".mov", ".avi", ".mkv", ".webm"
+    ]
 
     def build(self):
         self.title = "Offline FaceSwap AI"
-
         self.theme_cls.theme_style = "Dark"
         self.theme_cls.primary_palette = "DeepPurple"
         self.theme_cls.accent_palette = "Purple"
 
         self.engine = FaceSwapEngine()
-
         self.selected_model = None
         self.selected_source = None
         self.selected_target = None
-
         self.current_mode = None
         self.file_manager = None
         self.processing = False
+        self.copying_model = False
 
-        return Builder.load_string(KV)
+        self.store = JsonStore(os.path.join(self.user_data_dir, "settings.json"))
+        root = Builder.load_string(KV)
+        Clock.schedule_once(self.restore_saved_model, 0.5)
+        Clock.schedule_once(self.check_storage_access, 1.0)
+        return root
+
+    @staticmethod
+    def is_android():
+        from kivy.utils import platform
+        return platform == "android"
+
+    def has_storage_access(self):
+        if not self.is_android():
+            return True
+        try:
+            from jnius import autoclass
+            Environment = autoclass("android.os.Environment")
+            return bool(Environment.isExternalStorageManager())
+        except Exception:
+            return False
+
+    def request_storage_access(self):
+        try:
+            from jnius import autoclass
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            Intent = autoclass("android.content.Intent")
+            Settings = autoclass("android.provider.Settings")
+            Uri = autoclass("android.net.Uri")
+            activity = PythonActivity.mActivity
+            package_uri = Uri.parse("package:" + activity.getPackageName())
+            try:
+                intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+                intent.setData(package_uri)
+                activity.startActivity(intent)
+            except Exception:
+                intent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                activity.startActivity(intent)
+            self.set_status(
+                "Allow file access",
+                "Enable 'Allow access to manage all files' for FaceSwap, then return here."
+            )
+        except Exception as error:
+            self.set_status("Storage permission unavailable", str(error))
+
+    def check_storage_access(self, *_args):
+        if self.is_android() and not self.has_storage_access():
+            self.set_status(
+                "File access permission needed",
+                "Tap SELECT. Android will open this app's file-access setting."
+            )
+
+    def restore_saved_model(self, *_args):
+        try:
+            if self.store.exists("model"):
+                saved_path = self.store.get("model").get("path")
+                if saved_path and os.path.isfile(saved_path):
+                    self.selected_model = saved_path
+                    self.root.ids.model_name.text = os.path.basename(saved_path)
+                    self.set_status("Model ready", "Saved ONNX model is available.")
+        except Exception as error:
+            self.set_status("Could not restore model", str(error))
+
+    def get_start_path(self):
+        if self.is_android():
+            candidates = [
+                "/storage/emulated/0/Download",
+                "/storage/emulated/0/Downloads",
+                "/storage/emulated/0",
+            ]
+        else:
+            home = str(Path.home())
+            candidates = [os.path.join(home, "Downloads"), home]
+        for path in candidates:
+            if os.path.isdir(path):
+                return path
+        return str(Path.home())
 
     def open_file_manager(self, mode):
-        if self.processing:
+        if self.processing or self.copying_model:
             return
-
         self.current_mode = mode
 
-        start_path = os.environ.get(
-            "EXTERNAL_STORAGE",
-            "/storage/emulated/0"
-        )
+        if self.is_android() and not self.has_storage_access():
+            self.request_storage_access()
+            return
 
-        if not os.path.isdir(start_path):
-            start_path = str(Path.home())
+        extensions = {
+            "model": self.MODEL_EXTENSIONS,
+            "source": self.IMAGE_EXTENSIONS,
+            "target": self.TARGET_EXTENSIONS,
+        }.get(mode, [])
 
         try:
+            self.close_file_manager()
             self.file_manager = MDFileManager(
                 exit_manager=self.close_file_manager,
                 select_path=self.select_path,
                 preview=False,
+                ext=extensions,
             )
-
-            self.file_manager.show(start_path)
-
-        except Exception as error:
+            self.file_manager.show(self.get_start_path())
             self.set_status(
-                "File manager error",
-                str(error)
+                "Choose " + mode + " file",
+                "Browse folders here and select a supported file."
             )
+        except Exception as error:
+            self.set_status("File manager error", str(error))
 
     def select_path(self, path):
-
         if os.path.isdir(path):
+            self.set_status("Choose a file", "Open a folder, then select a file.")
+            return
+
+        extension = os.path.splitext(path)[1].lower()
+        allowed = {
+            "model": self.MODEL_EXTENSIONS,
+            "source": self.IMAGE_EXTENSIONS,
+            "target": self.TARGET_EXTENSIONS,
+        }.get(self.current_mode, [])
+
+        if extension not in allowed:
+            self.set_status("Unsupported file", "Choose a supported file type.")
+            return
+        if not os.path.isfile(path) or not os.access(path, os.R_OK):
             self.set_status(
-                "Invalid selection",
-                "Please select a file."
+                "Cannot read file",
+                "The app cannot access this file. Check file-access permission."
             )
             return
 
-        if self.current_mode == "model":
-            self.selected_model = path
-            self.root.ids.model_name.text = os.path.basename(path)
-
-        elif self.current_mode == "source":
-            self.selected_source = path
-            self.root.ids.source_name.text = os.path.basename(path)
-
-        elif self.current_mode == "target":
-            self.selected_target = path
-            self.root.ids.target_name.text = os.path.basename(path)
-
-        self.set_status(
-            "File selected successfully",
-            os.path.basename(path)
-        )
-
+        mode = self.current_mode
         self.close_file_manager()
 
+        if mode == "model":
+            self.copying_model = True
+            self.root.ids.swap_button.disabled = True
+            self.set_status(
+                "Preparing ONNX model...",
+                "Copying the model into the app's private storage."
+            )
+            threading.Thread(
+                target=self.copy_model_worker,
+                args=(path,),
+                daemon=True
+            ).start()
+        elif mode == "source":
+            self.selected_source = path
+            self.root.ids.source_name.text = os.path.basename(path)
+            self.set_status("Source image selected", os.path.basename(path))
+        elif mode == "target":
+            self.selected_target = path
+            self.root.ids.target_name.text = os.path.basename(path)
+            self.set_status("Target file selected", os.path.basename(path))
+
+    def copy_model_worker(self, source_path):
+        try:
+            model_dir = os.path.join(self.user_data_dir, "models")
+            os.makedirs(model_dir, exist_ok=True)
+            destination = os.path.join(model_dir, os.path.basename(source_path))
+            if os.path.abspath(source_path) != os.path.abspath(destination):
+                shutil.copyfile(source_path, destination)
+            if not os.path.isfile(destination):
+                raise OSError("The model copy did not complete.")
+            self.store.put("model", path=destination)
+            Clock.schedule_once(lambda dt: self.finish_model_copy(destination, None))
+        except Exception as error:
+            message = str(error)
+            Clock.schedule_once(lambda dt: self.finish_model_copy(None, message))
+
+    def finish_model_copy(self, destination, error):
+        self.copying_model = False
+        self.root.ids.swap_button.disabled = False
+        if error:
+            self.set_status("Model copy failed", error)
+            return
+        self.selected_model = destination
+        self.root.ids.model_name.text = os.path.basename(destination)
+        self.set_status("ONNX model selected", "Model copied and saved inside the app.")
+
     def close_file_manager(self, *args):
-        if self.file_manager:
-            self.file_manager.close()
-            self.file_manager = None
+        manager = self.file_manager
+        self.file_manager = None
+        if manager:
+            try:
+                manager.close()
+            except Exception:
+                pass
 
     def set_status(self, title, detail):
-
-        self.root.ids.status_label.text = title
-        self.root.ids.status_detail.text = detail
+        if self.root:
+            self.root.ids.status_label.text = str(title)
+            self.root.ids.status_detail.text = str(detail)
 
     def show_info(self):
         self.set_status(
             "Offline FaceSwap AI",
-            "AI processing depends on the installed Android runtime."
+            "Files are selected in the app. Processing uses the installed AI engine."
         )
 
     def run_swap(self):
-
-        if self.processing:
+        if self.processing or self.copying_model:
             return
-
-        files = [
-            self.selected_model,
-            self.selected_source,
-            self.selected_target
-        ]
-
+        files = [self.selected_model, self.selected_source, self.selected_target]
         if not all(files):
             self.set_status(
                 "Files missing",
-                "Select the model, source face and target file."
+                "Select the ONNX model, source face and target file."
             )
             return
-
         for file_path in files:
             if not os.path.isfile(file_path):
                 self.set_status(
                     "File unavailable",
-                    "One of your selected files cannot be accessed."
+                    "A selected file cannot be accessed. Please select it again."
                 )
                 return
 
         self.processing = True
-
         self.root.ids.swap_button.disabled = True
-        self.root.ids.progress_bar.value = 50
-
+        self.root.ids.progress_bar.value = 10
         self.set_status(
             "Processing your media...",
-            "Please wait. Do not close the application."
+            "Please wait. Keep the app open while processing."
         )
-
         threading.Thread(
             target=self.process_in_background,
+            args=tuple(files),
             daemon=True
         ).start()
 
-    def process_in_background(self):
-
+    def process_in_background(self, model, source, target):
         try:
-            ok, message = self.engine.process(
-                self.selected_model,
-                self.selected_source,
-                self.selected_target
-            )
-
+            ok, message = self.engine.process(model, source, target)
         except Exception as error:
-            ok = False
-            message = str(error)
-
-        Clock.schedule_once(
-            lambda dt: self.finish_processing(ok, message)
-        )
+            ok, message = False, str(error)
+        Clock.schedule_once(lambda dt: self.finish_processing(ok, message))
 
     def finish_processing(self, ok, message):
-
         self.processing = False
-
         self.root.ids.swap_button.disabled = False
         self.root.ids.progress_bar.value = 100 if ok else 0
-
         self.set_status(
             "Face swap completed!" if ok else "Processing failed",
             str(message)
