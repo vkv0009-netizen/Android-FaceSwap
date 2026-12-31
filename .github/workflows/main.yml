@@ -12,16 +12,16 @@ jobs:
   build:
     name: Build FaceSwap APK
     runs-on: ubuntu-22.04
-    timeout-minutes: 120
+    timeout-minutes: 180
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -35,9 +35,10 @@ jobs:
           sudo apt-get install -y \
             git zip unzip \
             build-essential ccache \
-            autoconf libtool pkg-config \
+            autoconf automake libtool pkg-config \
             libffi-dev libssl-dev \
-            zlib1g-dev libltdl-dev
+            zlib1g-dev libltdl-dev \
+            cmake gettext
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
@@ -50,15 +51,13 @@ jobs:
             -type f -name sdkmanager | head -n 1)
 
           if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager not found"
+            echo "sdkmanager not found"
             exit 1
           fi
 
           mkdir -p "$ANDROID_HOME/tools/bin"
-          ln -sf "$SDKMANAGER" "$ANDROID_HOME/tools/bin/sdkmanager"
-
-          echo "SDK Manager path:"
-          ls -l "$ANDROID_HOME/tools/bin/sdkmanager"
+          ln -sf "$SDKMANAGER" \
+            "$ANDROID_HOME/tools/bin/sdkmanager"
 
       - name: Install Android SDK packages
         run: |
@@ -69,69 +68,38 @@ jobs:
 
           yes | sdkmanager --licenses || true
 
-          echo "Installed Build Tools:"
-          ls "$ANDROID_HOME/build-tools"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aidl"
 
-      - name: Configure Android SDK
-        run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
-
-          python - <<'PY'
-          import os
-          from pathlib import Path
-
-          path = Path("buildozer.spec")
-          content = path.read_text()
-
-          lines = content.splitlines()
-          updated = []
-          inserted = False
-
-          for line in lines:
-              if line.strip().startswith("android.sdk_path"):
-                  continue
-
-              updated.append(line)
-
-              if line.strip() == "[app]" and not inserted:
-                  updated.append(
-                      "android.sdk_path = " + os.environ["ANDROID_HOME"]
-                  )
-                  inserted = True
-
-          if not inserted:
-              raise SystemExit("Missing [app] section")
-
-          path.write_text("\n".join(updated) + "\n")
-          PY
-
-      - name: Install Python dependencies
+      - name: Install Buildozer
         run: |
           python -m pip install --upgrade pip
           python -m pip install setuptools wheel
-          python -m pip install buildozer cython==0.29.36
+          python -m pip install buildozer cython==0.29.34
 
-      - name: Verify Android SDK
-        run: |
-          java -version
           python --version
           buildozer --version
 
-          test -x "$ANDROID_HOME/tools/bin/sdkmanager"
-          test -x "$ANDROID_HOME/build-tools/35.0.0/aidl"
+      - name: Verify Python for Android configuration
+        run: |
+          python --version
+          grep -E '^(requirements|p4a.branch|android.api|android.ndk)' buildozer.spec
 
-          "$ANDROID_HOME/tools/bin/sdkmanager" --version
+      - name: Clean previous Android build
+        run: |
+          rm -rf .buildozer/android/platform/python-for-android
+          rm -rf .buildozer/android/platform/build-arm64-v8a
 
       - name: Build Android APK
+        env:
+          PYTHONFORANDROID_PREREQUISITES_INSTALL_INTERACTIVE: '0'
         run: |
           buildozer -v android debug
 
       - name: Upload APK
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: FaceSwap-Android-APK
           path: bin/*.apk
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
